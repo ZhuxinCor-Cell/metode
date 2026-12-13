@@ -1,0 +1,37 @@
+(() => {
+ const cfg=window.MORXGAN_CONFIG||{}, configured=cfg.SUPABASE_URL&&!cfg.SUPABASE_URL.includes("YOUR-")&&cfg.SUPABASE_ANON_KEY&&!cfg.SUPABASE_ANON_KEY.includes("YOUR_");
+ const db=configured?window.supabase.createClient(cfg.SUPABASE_URL,cfg.SUPABASE_ANON_KEY):null;
+ const $=id=>document.getElementById(id), start=Date.now();
+ let currentType="method", cache={method:[],app:[],tutorial:[]};
+ const typeMap={method:{table:"methods",bucket:"method-media"},app:{table:"apps",bucket:null},tutorial:{table:"tutorials",bucket:"tutorial-media"}};
+ const toast=m=>{const t=$("toast");t.textContent=m;t.classList.add("show");setTimeout(()=>t.classList.remove("show"),2800)};
+ const icons=()=>window.lucide&&lucide.createIcons();
+ const escapeHtml=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+ const fmtDate=s=>new Date(s).toLocaleDateString("id-ID",{day:"2-digit",month:"short",year:"numeric"});
+ function navigate(page){document.querySelectorAll(".page").forEach(x=>x.classList.toggle("active",x.id==="page-"+page));document.querySelectorAll(".nav-item").forEach(x=>x.classList.toggle("active",x.dataset.page===page));$("crumbName").textContent=({home:"OVERVIEW",methods:"AREA METODE",apps:"AREA LINK APPS",tutorials:"AREA TUTORIAL"})[page];$("sidebar").classList.remove("open");}
+ document.querySelectorAll("[data-page]").forEach(b=>b.addEventListener("click",()=>navigate(b.dataset.page)));
+ document.querySelectorAll("[data-go]").forEach(b=>b.addEventListener("click",()=>navigate(b.dataset.go)));
+ $("menuBtn").onclick=()=>$("sidebar").classList.toggle("open");
+ $("refreshBtn").onclick=()=>loadAll();
+ function openModal(type){currentType=type;$("contentType").value=type;$("uploadForm").reset();$("uploadModal").classList.remove("hidden");$("modalTitle").innerHTML=type==="method"?'UPLOAD <em>METODE.</em>':type==="app"?'TAMBAH LINK <em>APPS.</em>':'UPLOAD <em>TUTORIAL.</em>';$("modalEyebrow").textContent="CONTRIBUTE / "+({method:"01",app:"02",tutorial:"03"})[type];$("bodyLabel").classList.toggle("hidden",type==="app");$("urlLabel").classList.toggle("hidden",type!=="app");$("fileLabel").classList.toggle("hidden",type==="app");$("thumbnailLabel").classList.toggle("hidden",type!=="tutorial");$("contentFile").required=type!=="app";$("contentUrl").required=type==="app";$("bodyLabel").querySelector("textarea").required=type==="method";icons();}
+ document.querySelectorAll("[data-open]").forEach(b=>b.addEventListener("click",()=>openModal(b.dataset.open)));
+ $("closeModal").onclick=$("cancelModal").onclick=()=>$("uploadModal").classList.add("hidden");
+ function card(item,type){let icon=type==="method"?"notebook-tabs":type==="app"?"app-window":"play-square", media=item.media_url||item.thumbnail_url||"", desc=type==="app"?(item.url||""):item.body||item.description||"", action=type==="app"?`<a class="card-action" href="${escapeHtml(item.url)}" target="_blank" rel="noopener">OPEN LINK <i data-lucide="external-link"></i></a>`:item.media_url?`<a class="card-action" href="${escapeHtml(item.media_url)}" target="_blank" rel="noopener">OPEN MEDIA <i data-lucide="arrow-up-right"></i></a>`:"";
+ return `<article class="content-card"><div class="card-cover">${media?(type==="tutorial"||type==="method"?`<video src="${escapeHtml(media)}" muted playsinline preload="metadata"></video>`:`<img src="${escapeHtml(media)}" alt="">`):`<i data-lucide="${icon}"></i>`}<span class="card-type">${type.toUpperCase()}</span></div><div class="card-info"><h3>${escapeHtml(item.title)}</h3><p>${escapeHtml(desc)}</p><div class="card-meta"><span>${fmtDate(item.created_at||new Date())}</span>${action}</div></div></article>`}
+ function render(type){const id=type==="method"?"methods":type==="app"?"apps":"tutorials", list=$(id+"List"), q=$("search"+(type==="method"?"Methods":type==="app"?"Apps":"Tutorials")).value.toLowerCase(), rows=cache[type].filter(x=>(x.title||"").toLowerCase().includes(q)||(x.body||x.url||"").toLowerCase().includes(q));list.innerHTML=rows.map(x=>card(x,type)).join("");$(id+"Empty").classList.toggle("hidden",rows.length>0);$(""+(type==="method"?"methodResult":type==="app"?"appResult":"tutorialResult")).textContent=rows.length+" ITEMS";$("count"+(type==="method"?"Methods":type==="app"?"Apps":"Tutorials")).textContent=cache[type].length.toString().padStart(2,"0");icons();}
+ async function loadAll(){if(!db){$("systemStatus").textContent="DEMO / CONFIG REQUIRED";Object.keys(cache).forEach(render);return}
+ try{const jobs=await Promise.all(["method","app","tutorial"].map(async t=>{const {data,error}=await db.from(typeMap[t].table).select("*").order("created_at",{ascending:false});if(error)throw error;cache[t]=data||[]}));$("systemStatus").textContent="DATABASE CONNECTED";["method","app","tutorial"].forEach(render);const {data}=await db.from("site_settings").select("value").eq("key","warning_text").maybeSingle();if(data?.value)$("warningText").textContent=data.value;
+ }catch(e){$("systemStatus").textContent="CONNECTION ISSUE";toast("Gagal memuat data: "+e.message)}}
+ ["method","app","tutorial"].forEach(t=>$("search"+(t==="method"?"Methods":t==="app"?"Apps":"Tutorials")).addEventListener("input",()=>render(t)));
+ async function uploadFile(file,bucket){if(!file)return null;if(file.size>100*1024*1024)throw new Error("Ukuran file maksimal 100 MB.");if(!file.type.startsWith("video/")&&!file.type.startsWith("image/"))throw new Error("Format file tidak didukung.");const ext=(file.name.split(".").pop()||"mp4").replace(/[^a-z0-9]/gi,"");const path=Date.now()+"-"+crypto.randomUUID()+"."+ext;const {error}=await db.storage.from(bucket).upload(path,file,{upsert:false,contentType:file.type});if(error)throw error;return db.storage.from(bucket).getPublicUrl(path).data.publicUrl}
+ $("uploadForm").addEventListener("submit",async e=>{e.preventDefault();if(!db){toast("Hubungkan Supabase terlebih dahulu (lihat README).");return}
+ const btn=$("submitBtn");btn.disabled=true;btn.textContent="UPLOADING...";
+ try{const title=$("contentTitle").value.trim(),body=$("contentBody").value.trim(),url=$("contentUrl").value.trim(),file=$("contentFile").files[0],thumb=$("contentThumb").files[0];let payload={title};
+ if(currentType==="app"){if(!/^https?:\/\//i.test(url))throw new Error("Masukkan link http/https yang valid.");payload.url=url}
+ else{payload.body=body;payload.media_url=await uploadFile(file,typeMap[currentType].bucket);if(currentType==="tutorial"&&thumb)payload.thumbnail_url=await uploadFile(thumb,"tutorial-media")}
+ const {error}=await db.from(typeMap[currentType].table).insert(payload);if(error)throw error;$("uploadModal").classList.add("hidden");toast("Konten berhasil dibagikan!");await loadAll();
+ }catch(err){toast(err.message||"Upload gagal.")}finally{btn.disabled=false;btn.innerHTML='KIRIM KONTEN <i data-lucide="arrow-up-right"></i>';icons()}});
+ $("enterBtn").onclick=()=>{$("warningGate").classList.add("hidden");$("loader").classList.remove("hidden");setTimeout(()=>$("loader").classList.add("hidden"),1150)};
+ $("warningText").textContent=cfg.DEFAULT_WARNING||"Silakan baca peringatan sebelum melanjutkan.";
+ function tick(){const d=new Date();$("clock").textContent=d.toLocaleTimeString("id-ID",{hour12:false});const s=Math.floor((Date.now()-start)/1000);$("uptime").textContent=[Math.floor(s/3600),Math.floor(s%3600/60),s%60].map(n=>String(n).padStart(2,"0")).join(":")}setInterval(tick,1000);tick();icons();loadAll();
+})();
